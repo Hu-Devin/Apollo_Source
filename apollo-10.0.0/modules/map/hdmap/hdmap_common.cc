@@ -398,41 +398,42 @@ bool LaneInfo::GetProjection(const Vec2d &point, double *accumulate_s,
   RETURN_VAL_IF_NULL(accumulate_s, false);
   RETURN_VAL_IF_NULL(lateral, false);
 
-  if (segments_.empty()) {
+  if (segments_.empty()) {  // segments_ 是 LaneInfo 内部存储的 车道几何形状构成部分，是一个 LineSegment2d的容器，
     return false;
   }
   double min_dist = std::numeric_limits<double>::infinity();
   int seg_num = static_cast<int>(segments_.size());
   int min_index = 0;
   for (int i = 0; i < seg_num; ++i) {
-    const double distance = segments_[i].DistanceSquareTo(point);
-    if (distance < min_dist) {
+    const double distance = segments_[i].DistanceSquareTo(point);  // 计算给定点到 point的平方距离
+    //是点到线段的最小距离
+    if (distance < min_dist) {    //min_dist 默认是一个无穷大的值，此处去保存最小值
       min_index = i;
       min_dist = distance;
     }
   }
-  min_dist = std::sqrt(min_dist);
+  min_dist = std::sqrt(min_dist);     //开根得到实际距离
   const auto &nearest_seg = segments_[min_index];
-  const auto prod = nearest_seg.ProductOntoUnit(point);
-  const auto proj = nearest_seg.ProjectOntoUnit(point);
-  if (min_index == 0) {
-    *accumulate_s = std::min(proj, nearest_seg.length());
-    if (proj < 0) {
-      *lateral = prod;
+  const auto prod = nearest_seg.ProductOntoUnit(point);   //计算横向分量
+  const auto proj = nearest_seg.ProjectOntoUnit(point);   //计算纵向分量
+  if (min_index == 0) {   //最近的线段 是 第一个线段，index==0
+    *accumulate_s = std::min(proj, nearest_seg.length()); // 提取 纵向距离，可能是负值，代表 点 在 车道起点前
+    if (proj < 0) {     
+      *lateral = prod;  
     } else {
-      *lateral = (prod > 0.0 ? 1 : -1) * min_dist;
+      *lateral = (prod > 0.0 ? 1 : -1) * min_dist;   //点在 线段内，考虑 符号 ，计算 纵向距离
     }
-  } else if (min_index == seg_num - 1) {
+  } else if (min_index == seg_num - 1) {   //在最后一个线段
     *accumulate_s = accumulated_s_[min_index] + std::max(0.0, proj);
     if (proj > 0) {
       *lateral = prod;
     } else {
       *lateral = (prod > 0.0 ? 1 : -1) * min_dist;
     }
-  } else {
+  } else {   //在中间线段
     *accumulate_s = accumulated_s_[min_index] +
                     std::max(0.0, std::min(proj, nearest_seg.length()));
-    *lateral = (prod > 0.0 ? 1 : -1) * min_dist;
+    *lateral = (prod > 0.0 ? 1 : -1) * min_dist;  
   }
   return true;
 }

@@ -269,28 +269,32 @@ bool RouteSegments::GetProjection(const common::math::Vec2d &point,
   double min_l = std::numeric_limits<double>::infinity();
   double accumulated_s = 0.0;
   bool has_projection = false;
-  for (auto iter = begin(); iter != end();
+  for (auto iter = begin(); iter != end();   //提取RouteSegments 中的 LaneSegment ,并迭代
        accumulated_s += (iter->end_s - iter->start_s), ++iter) {
+        //迭代器的语法，iter->lane 相当于 (*iter).lane
     double lane_s = 0.0;
     double lane_l = 0.0;
-    if (!iter->lane->GetProjection(point, &lane_s, &lane_l)) {
+    if (!iter->lane->GetProjection(point, &lane_s, &lane_l)) {    //LaneInfo.GetPrjection() 
+      //将point 投影到 车道，获取 s/l 的大小，有正负，且定义会有对应的投影点
+      // Lane_l 是point到lane 的最小距离
+      ////详细定义在modules/map/hdmap/hdmap_common.cc
       AERROR << "Failed to get projection from point " << point.DebugString()
              << " on lane " << iter->lane->id().id();
       return false;
     }
-    if (lane_s < iter->start_s - kSegmentationEpsilon ||
+    if (lane_s < iter->start_s - kSegmentationEpsilon ||   //  不在当前 laneSegment的长度范围内
         lane_s > iter->end_s + kSegmentationEpsilon) {
       continue;
     }
-    if (std::fabs(lane_l) < min_l) {
+    if (std::fabs(lane_l) < min_l) {  //提取最小的纵向距离
       has_projection = true;
-      lane_s = std::max(iter->start_s, lane_s);
-      lane_s = std::min(iter->end_s, lane_s);
-      min_l = std::fabs(lane_l);
-      sl_point->set_l(lane_l);
-      sl_point->set_s(lane_s - iter->start_s + accumulated_s);
-      waypoint->lane = iter->lane;
-      waypoint->s = lane_s;
+      lane_s = std::max(iter->start_s, lane_s);  
+      lane_s = std::min(iter->end_s, lane_s);   //保证lane_s 至少 等于 start_s   
+      min_l = std::fabs(lane_l);   
+      sl_point->set_l(lane_l);   // sl_point 的 l 是 横向距离
+      sl_point->set_s(lane_s - iter->start_s + accumulated_s);   //lane 车道级的 sl 点
+      waypoint->lane = iter->lane;   // lanesegment上航点
+      waypoint->s = lane_s;     // 航点一定是某一个laneSegment上
     }
   }
   return has_projection;
@@ -366,23 +370,25 @@ bool RouteSegments::CanDriveFrom(const LaneWaypoint &waypoint) const {
   // 1. should have valid projection.
   LaneWaypoint segment_waypoint;
   common::SLPoint route_sl;
-  bool has_projection = GetProjection(point, &route_sl, &segment_waypoint);
+  bool has_projection = GetProjection(point, &route_sl, &segment_waypoint);   //将point 投影到 车道上的 点，以及获取对应的laneSegment 航点
+  //该操作轮询了 当前 routeSegment 中所有lansegments,进行了投映计算，获取了 横向向距离最小的投影点
+  // segment_waypoint 是投影到 laneSegment上的点， 还需要经过getSmoothPoint 转为 LineSegment2d 上的插值点
   if (!has_projection) {
     AERROR << "No projection from waypoint: " << waypoint.DebugString();
     return false;
   }
   static constexpr double kMaxLaneWidth = 10.0;
-  if (std::fabs(route_sl.l()) > 2 * kMaxLaneWidth) {
+  if (std::fabs(route_sl.l()) > 2 * kMaxLaneWidth) {   //如果横向距离过大，则失败
     return false;
   }
 
   // 2. heading should be the same.
-  double waypoint_heading = waypoint.lane->Heading(waypoint.s);
-  double segment_heading = segment_waypoint.lane->Heading(segment_waypoint.s);
+  double waypoint_heading = waypoint.lane->Heading(waypoint.s);   //当前车辆所在点
+  double segment_heading = segment_waypoint.lane->Heading(segment_waypoint.s);   // 目标passage上点的朝向
   double heading_diff =
       common::math::AngleDiff(waypoint_heading, segment_heading);
   if (std::fabs(heading_diff) > M_PI / 2) {
-    ADEBUG << "Angle diff too large:" << heading_diff;
+    ADEBUG << "Angle diff too large:" << heading_diff;   //朝向偏差不能大于180度
     return false;
   }
 
@@ -390,15 +396,19 @@ bool RouteSegments::CanDriveFrom(const LaneWaypoint &waypoint) const {
   double waypoint_left_width = 0.0;
   double waypoint_right_width = 0.0;
   waypoint.lane->GetWidth(waypoint.s, &waypoint_left_width,
-                          &waypoint_right_width);
+                          &waypoint_right_width);       //获取当前车道点距离左右的边界值
   double segment_left_width = 0.0;
   double segment_right_width = 0.0;
   segment_waypoint.lane->GetWidth(segment_waypoint.s, &segment_left_width,
-                                  &segment_right_width);
+                                  &segment_right_width);     //目标点的边界值
   auto segment_projected_point =
-      segment_waypoint.lane->GetSmoothPoint(segment_waypoint.s);
+      segment_waypoint.lane->GetSmoothPoint(segment_waypoint.s);  
+      ////详细定义在modules/map/hdmap/hdmap_common.cc   属于LaneInfo::GetSmoothPoint()
+      // segment_waypoint 是投影到 laneSegment上的点， 还需要经过getSmoothPoint 转为 LineSegment2d 上的插值点
   double dist = common::util::DistanceXY(point, segment_projected_point);
   const double kLaneSeparationDistance = 0.3;
+
+    //下面是一个横向可达性检测，避免 跨越多个车道进行 变道，
   if (route_sl.l() < 0) {  // waypoint at right side
     if (dist >
         waypoint_left_width + segment_right_width + kLaneSeparationDistance) {
