@@ -334,6 +334,8 @@ bool LaneInfo::IsOnLane(const apollo::common::math::Box2d &box) const {
 }
 
 PointENU LaneInfo::GetSmoothPoint(double s) const {
+  //背景：车道中心线，并不是一条连续的数学曲线，而是一系列 离散 的点
+  // 大多数情况，s 并不会刚好落在 点上，所以需要平滑处理
   PointENU point;
   RETURN_VAL_IF(points_.size() < 2, point);
   if (s <= 0.0) {
@@ -344,11 +346,13 @@ PointENU LaneInfo::GetSmoothPoint(double s) const {
     return PointFromVec2d(points_.back());
   }
 
+// accumulated_s_ 是  std::vector<double> 容器 ， 存储的是累加距离
+// std::lower_bound() 是 标准的二分法查找库，返回第一个大于等于 目标s的元素
   const auto low_itr =
       std::lower_bound(accumulated_s_.begin(), accumulated_s_.end(), s);
   RETURN_VAL_IF(low_itr == accumulated_s_.end(), point);
   size_t index = low_itr - accumulated_s_.begin();
-  double delta_s = *low_itr - s;
+  double delta_s = *low_itr - s;  // 计算 
   if (delta_s < apollo::common::math::kMathEpsilon) {
     return PointFromVec2d(points_[index]);
   }

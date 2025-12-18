@@ -84,9 +84,9 @@ void LaneFollowMap::UpdateNextRoutingWaypointIndex(int cur_index) {
   //防止 倒车这类行为导致的 航点与 实际位置相距 过远的问题， 先采取 向后索引，再向前，保证 索引的航点 与 实际位置相比 不至于过远
   while (next_routing_waypoint_index_ != 0 &&
          next_routing_waypoint_index_ < routing_waypoint_index_.size() &&
-         routing_waypoint_index_[next_routing_waypoint_index_].index >
+         routing_waypoint_index_[next_routing_waypoint_index_].index >   // 当前维护的下一个有效航点 其对应的 LaneSegment Index 大于 当前 laneSegment Index
              cur_index) {
-    --next_routing_waypoint_index_;
+    --next_routing_waypoint_index_;  
   }
   while (next_routing_waypoint_index_ != 0 &&
          next_routing_waypoint_index_ < routing_waypoint_index_.size() &&
@@ -169,13 +169,13 @@ bool LaneFollowMap::IsValid(const planning::PlanningCommand &command) const {
 }
 
 void LaneFollowMap::UpdateRoutingRange(int adc_index) {
-  // Track routing range.
+  // Track routing range.  该函数的本质目的 ： 为了告诉后续模块，在接下来的 几十米/几百米 内，仅仅需要关注 这些车道
   range_lane_ids_.clear();
-  range_start_ = std::max(0, adc_index - 1);   // 计算laneSegment 的起点
-  range_end_ = range_start_;   //
-  while (range_end_ < static_cast<int>(route_indices_.size())) {
+  range_start_ = std::max(0, adc_index - 1);   // 计算laneSegment 的起点，以当前laneSegment 的index 作为起点
+  range_end_ = range_start_;   // 同时作为终点
+  while (range_end_ < static_cast<int>(route_indices_.size())) {    // 向前检索 laneSegment
     const auto &lane_id = route_indices_[range_end_].segment.lane->id().id();
-    if (range_lane_ids_.count(lane_id) != 0) {    // 出现重复的id， 则退出
+    if (range_lane_ids_.count(lane_id) != 0) {    // 出现重复的lane id， 则退出
       break;
     }
     range_lane_ids_.insert(lane_id);   //将后续lane ID 保存到 range_lane_ids
@@ -200,13 +200,16 @@ bool LaneFollowMap::UpdateVehicleState(const VehicleState &vehicle_state) {
   }
 
   adc_state_ = vehicle_state;
-  if (!GetNearestPointFromRouting(vehicle_state, &adc_waypoint_)) {      // 获取 车道lane上 最近的点
+  if (!GetNearestPointFromRouting(vehicle_state, &adc_waypoint_)) {      // 根据车辆位置，遍历所有有效的车道，找到横向距离最小的投影点
+                                                                              // 获取 车道lane上 最近的点，保存
     AERROR << "Failed to get waypoint from routing with point: " << "("
            << vehicle_state.x() << ", " << vehicle_state.y() << ", "
            << vehicle_state.z() << ").";
     route_segments_lane_ids_.clear();
     return false;
   }
+
+  
   int route_index = GetWaypointIndex(adc_waypoint_);  // 根据车辆当前位置，遍历 route_indices_ 中的所有元素，返回对应的Lansgement 的 index
   if (route_index < 0 ||
       route_index >= static_cast<int>(route_indices_.size())) {
@@ -217,9 +220,10 @@ bool LaneFollowMap::UpdateVehicleState(const VehicleState &vehicle_state) {
          << route_index;
   // Track how many routing request waypoints the adc have passed.
   UpdateNextRoutingWaypointIndex(route_index);   //更新下一个有效航点 next_routing_waypoint_index 
+  //所有的航点信息保存在 routing_waypoint_index_    变量中，一个laneSegment 可能有多个航点 ， 这个变量 包含航点信息 以及对应的 laneSegment的索引
   adc_route_index_ = route_index;   // routing 中的 laneSegment 的 index 号
   UpdateRoutingRange(adc_route_index_); // 建立一个动态的，基于车道拓扑的局部路由范围，以优化后续规划 和 决策
-  // 更新 容器 range_lane_ids_ ， 这个容器动态保存 接下来 需要 经过或走过 的 lane Ids
+  // 更新 容器 range_lane_ids_ ， 这个容器动态保存 接下来 需要 关注 的 lane Ids
 
   if (routing_waypoint_index_.empty()) {
     AERROR << "No routing waypoint index.";
@@ -296,12 +300,12 @@ bool LaneFollowMap::UpdatePlanningCommand(
 
 int LaneFollowMap::SearchForwardWaypointIndex(
     int start, const hdmap::LaneWaypoint &waypoint) const {
-  int i = std::max(start, 0);
+  int i = std::max(start, 0);   //从上一个laneSegment 在 route_indices_ 中的索引位置开始，
   while (i < static_cast<int>(route_indices_.size()) &&
          !hdmap::RouteSegments::WithinLaneSegment(route_indices_[i].segment,
                                                   waypoint)) {
     ++i;
-  }
+  }    // 如果 在 lanesegment 中检索到 waypoint, 则退出，否则 i 为  route_indices_ 的size
   return i;
 }
 
@@ -326,15 +330,15 @@ int LaneFollowMap::NextWaypointIndex(int index) const {
 }
 
 int LaneFollowMap::GetWaypointIndex(const hdmap::LaneWaypoint &waypoint) const {
-  int forward_index = SearchForwardWaypointIndex(adc_route_index_, waypoint);
-  if (forward_index >= static_cast<int>(route_indices_.size())) {
-    return SearchBackwardWaypointIndex(adc_route_index_, waypoint);
+  int forward_index = SearchForwardWaypointIndex(adc_route_index_, waypoint);   //从上一个laneSegment 在 route_indices_ 中的索引位置开始，
+  if (forward_index >= static_cast<int>(route_indices_.size())) {   // 表示没有检索到
+    return SearchBackwardWaypointIndex(adc_route_index_, waypoint);   // 则向后检索
   }
   if (forward_index == adc_route_index_ ||
-      forward_index == adc_route_index_ + 1) {
-    return forward_index;
-  }
-  auto backward_index = SearchBackwardWaypointIndex(adc_route_index_, waypoint);
+      forward_index == adc_route_index_ + 1) {   //如果索引为当前的 laneSegment index 或 下一个 则返回 新的index
+    return forward_index;       
+  }                          // 如果 forward_index == adc_route_index_ + 2... ???? 那后向索引的意义??
+  auto backward_index = SearchBackwardWaypointIndex(adc_route_index_, waypoint);  //
   if (backward_index < 0) {
     return forward_index;
   }
@@ -372,11 +376,11 @@ std::vector<int> LaneFollowMap::GetNeighborPassages(
   if (source_passage.change_lane_type() == routing::FORWARD) {    //如果 “车道是保持直行”，则退出
     return result;
   }
-  if (source_passage.can_exit()) {  // No need to change lane    如果“passage可以通向出口”，则退出
+  if (source_passage.can_exit()) {  // No need to change lane    如果“passage可以通向下一个road”，则退出
     return result;
   }
 
-  //如果当前passage 无法保持直行，或者通向出口，则需要准备变道
+  //如果当前passage 无法保持直行，也无法通向下一个 road，则需要准备变道
   hdmap::RouteSegments source_segments;    //创建RoutineSegment对象，继承自 vector<LaneSegment> 类型 ，有容器的特性外，还有额外的接口函数
   if (!PassageToSegments(source_passage, &source_segments)) {    //将routing 传递过来的LaneSegment 信息存放到RouteSegments 容器的末端
     AERROR << "Failed to convert passage to segments";
@@ -384,7 +388,7 @@ std::vector<int> LaneFollowMap::GetNeighborPassages(
   }
   if (next_routing_waypoint_index_ < routing_waypoint_index_.size() &&   //routing_waypoint_index_ 是航点信息的集合
       source_segments.IsWaypointOnSegment(
-          routing_waypoint_index_[next_routing_waypoint_index_].waypoint)) {    //检查有效航点是否在当前的LaneSegment上
+          routing_waypoint_index_[next_routing_waypoint_index_].waypoint)) {    //检查有效航点是否在当前的一系列LaneSegment上
     ADEBUG << "Need to pass next waypoint[" << next_routing_waypoint_index_      //如果下一个有效航点在当前的LaneSegment 上，则禁止变道
            << "] before change lane";
     return result;
@@ -400,6 +404,8 @@ std::vector<int> LaneFollowMap::GetNeighborPassages(
     for (const auto &segment : source_segments) {    //轮询 Lansegment 数据
       for (const auto &left_id :
            segment.lane->lane().left_neighbor_forward_lane_id()) {      //返回的是列表型数据，为什么需要列表，考虑到可能存在部分复杂路口
+           //lane()方法返回是 Protobuf 数据 apollo :: hdmap :: Lane
+           //left_xxxxx 是repeated数据类型，返回的是Lane中 message中的  左侧相邻 同向行驶车道 ID 列表
         neighbor_lanes.insert(left_id.id());   // 在neighbor_lanes 容器中插入 对应的 LaneSegmentID
       }
     }
@@ -419,6 +425,7 @@ std::vector<int> LaneFollowMap::GetNeighborPassages(
     const auto &target_passage = road.passage(i);    // 第i 个车道
     for (const auto &segment : target_passage.segment()) {  //轮询当前车道的全部 LaneSegment
       if (neighbor_lanes.count(segment.id())) {      //相邻车道的结果中，含有该车道
+       // routing中的lanesegment定义 中的 id,表示 车道的唯一 ID
         result.emplace_back(i);     //将当前RoadSegment 中的 不同 Passage 索引号 存入 result
         break;
       }
@@ -436,12 +443,13 @@ bool LaneFollowMap::GetRouteSegments(
                           look_forward_distance, route_segments);
 }
 
+//该函数本质，根据车辆位置，获取 未来一段可行驶的 laneSegment区域，如果需要变道，则会有多段并行的 大小一致的 laneSegment，方便变道
 bool LaneFollowMap::GetRouteSegments(
     const VehicleState &vehicle_state, const double backward_length,
     const double forward_length,
     std::list<hdmap::RouteSegments> *const route_segments) {
-  //该函数 根据 车辆状态，计算 adc_waypoint_  ; adc_routine_index_ ; next_routing_waypoint_index_ 
-  // 以及 range_lane_ids
+  // 该函数 根据 车辆状态，计算 adc_waypoint_ 最小横向距离车道投影点; adc_routine_index_ 投影点所在lanesgement的index; next_routing_waypoint_index_ 
+  // 以及 range_lane_ids 接下来需要关注的车道信息
   if (!UpdateVehicleState(vehicle_state)) {     
     AERROR << "Failed to update vehicle state in pnc_map.";
     return false;
@@ -470,6 +478,9 @@ bool LaneFollowMap::GetRouteSegments(
   // Raw filter to find all neighboring passages   
   //提取 当前的 passage 索引号，以及如果需要变道，则同时提取对应的变道 passage 索引号
   //这里的索引代表着 RoadSegment 中 passage 容器的索引号
+  //Step1 检索过程，先根据当前passage中laneSegment 对应得lane 信息，查看他们左侧或右侧lane id， 
+  //Step2 然后再检索 road中的其他passage， 如果passage的任意一个lanesegment变量中的 id 信息 与 上面检索的lane id 一致，则保存该passage
+  //Step3 这些passage id 均为相邻的可行驶passage
   auto drive_passages = GetNeighborPassages(road, passage_index);
 
   for (const int index : drive_passages) {   //轮询可行驶的passage 索引
@@ -479,14 +490,16 @@ bool LaneFollowMap::GetRouteSegments(
       ADEBUG << "Failed to convert passage to lane segments.";
       continue;
     }
-    const PointENU nearest_point =
+    const PointENU nearest_point =  //返回的是全局坐标系的点
         index == passage_index    //   当前passage是否就是 车辆所在 passage
-            ? adc_waypoint_.lane->GetSmoothPoint(adc_waypoint_.s)    //当前passage 就是车辆所在 passage， 则 nearest_point 就是当前车道投影点
+            ? adc_waypoint_.lane->GetSmoothPoint(adc_waypoint_.s)    //当前passage 就是车辆所在 passage， 则 通过平滑处理，计算车道线上的对应点
             : PointFactory::ToPointENU(adc_state_);   // 车辆实际位置
+            //此处计算的原则，是基于某一个lane 线，s是基于该条车道起点 的偏移量
     common::SLPoint sl;
     hdmap::LaneWaypoint segment_waypoint;
     if (!segments.GetProjection(nearest_point, &sl, &segment_waypoint)) {   //将nearest_point 投影到 laneSegment 上，返回 sl 坐标 以及 航点
        //详细定义在modules/map/pnc_map/route_segments.cc
+       //这里RouteSegments 对象调用的，将全局坐标 转换为 相对于 整条导航路径 起点的 累加 纵向距离
       ADEBUG << "Failed to get projection from point: "
              << nearest_point.ShortDebugString();
       continue;
@@ -504,8 +517,10 @@ bool LaneFollowMap::GetRouteSegments(
     }
 
 
+    //输出列表 rout_segments
     route_segments->emplace_back();    // route_segments 末尾新增一个变量
     const auto last_waypoint = segments.LastWaypoint();  //获取当前route_segment 最后一个航点
+    //ExtendSegments 根据车辆在各条passage上的投影点，向前/向后延申，得到并行 且等长的多个 ROuteSegments,方便后的变道 和 多路径决策
     if (!ExtendSegments(segments, sl.s() - backward_length,
                         sl.s() + forward_length, &route_segments->back())) {  //从segment 中截取有效长度的指定路段，保存
       AERROR << "Failed to extend segments with s=" << sl.s()
@@ -516,7 +531,7 @@ bool LaneFollowMap::GetRouteSegments(
     if (route_segments->back().IsWaypointOnSegment(last_waypoint)) {  //如果原始通道的最后一个航点仍在扩展后的路段内，则将其设置为路段的导航终点
       route_segments->back().SetRouteEndWaypoint(last_waypoint);
     }
-    route_segments->back().SetCanExit(passage.can_exit());
+    route_segments->back().SetCanExit(passage.can_exit()); 
     route_segments->back().SetNextAction(passage.change_lane_type());
     const std::string route_segment_id = absl::StrCat(road_index, "_", index);
     route_segments->back().SetId(route_segment_id);
@@ -540,7 +555,7 @@ bool LaneFollowMap::GetNearestPointFromRouting(
   std::vector<hdmap::LaneInfoConstPtr> lanes;
   const auto point = PointFactory::ToPointENU(state);  //创建地球坐标写法
   std::vector<hdmap::LaneInfoConstPtr> valid_lanes;
-  for (auto lane_id : all_lane_ids_) {    //all_lane_ids 指当前导航规划初路径上 所有的车道
+  for (auto lane_id : all_lane_ids_) {    //all_lane_ids 指当前导航规划路径上 所有的车道
     hdmap::Id id = hdmap::MakeMapId(lane_id);
     auto lane = hdmap_->GetLaneById(id);
     if (nullptr != lane) {
@@ -550,13 +565,13 @@ bool LaneFollowMap::GetNearestPointFromRouting(
 
   // Get nearest_waypoints for current position
   std::vector<hdmap::LaneWaypoint> valid_way_points;
-  for (const auto &lane : valid_lanes) {
-    if (range_lane_ids_.count(lane->id().id()) == 0) {
+  for (const auto &lane : valid_lanes) {                  //如果当前车道id不在 有效的 车道ID集合内，则忽略
+    if (range_lane_ids_.count(lane->id().id()) == 0) {   //range_lane_ids_  存储车道ID的集合，包含当前车辆感知范围内的车道
       ADEBUG << "not in range" << lane->id().id();   //hdmap::LaneInfo：：id() 返回的是 apollo::common::PointID 对象
       continue;
     }
     if (route_segments_lane_ids_.size() > 0 &&
-        route_segments_lane_ids_.count(lane->id().id()) == 0) {
+        route_segments_lane_ids_.count(lane->id().id()) == 0) { // route_segments_lane_ids_  也是存储车道ID的集合，可能包含了规划路径中的所有车道ID
       ADEBUG << "not in last frame route_segments: " << lane->id().id();
       continue;
     }
@@ -569,7 +584,7 @@ bool LaneFollowMap::GetNearestPointFromRouting(
       ADEBUG << lane->id().id() << "," << s << "," << l;
       // Use large epsilon to allow projection diff
       static constexpr double kEpsilon = 0.5;
-      if (s > (lane->total_length() + kEpsilon) || (s + kEpsilon) < 0.0) {
+      if (s > (lane->total_length() + kEpsilon) || (s + kEpsilon) < 0.0) {    //如果投影点的s 大于车道的总长，或小于0，则跳过该车道
         continue;
       }
       double lane_heading = lane->Heading(s);
@@ -579,9 +594,9 @@ bool LaneFollowMap::GetNearestPointFromRouting(
       }
     }
 
-    valid_way_points.emplace_back();
+    valid_way_points.emplace_back();           
     auto &last = valid_way_points.back();   //在容器末尾立刻创建新的元素，并立即获取对该元素的引用
-    last.lane = lane;
+    last.lane = lane;                       //遍历相关 车道 lane，并找到每一个lane 对应的投影点，存储在 valid_way_points中
     last.s = s;
     last.l = l;
     ADEBUG << "distance:" << std::fabs(l);
@@ -593,12 +608,12 @@ bool LaneFollowMap::GetNearestPointFromRouting(
 
   // find closest lane that satisfy vehicle heading
   int closest_index = -1;
-  double distance = std::numeric_limits<double>::max();
+  double distance = std::numeric_limits<double>::max();   // 给distance 变量赋值一个 最大的初始化值
   double lane_heading = 0.0;
   double vehicle_heading = state.heading();
   for (size_t i = 0; i < valid_way_points.size(); i++) {
     lane_heading = valid_way_points[i].lane->Heading(valid_way_points[i].s);   //获取当前lane上的这一点的朝向
-    if (std::abs(common::math::AngleDiff(lane_heading, vehicle_heading)) >  // 再次计算
+    if (std::abs(common::math::AngleDiff(lane_heading, vehicle_heading)) >  // 如果线路投影点的朝向，与车辆朝向 偏差大，则跳过该点
         M_PI_2 * 1.5) {
       continue;
     }
@@ -612,7 +627,7 @@ bool LaneFollowMap::GetNearestPointFromRouting(
            << vehicle_heading << "lane heading:" << lane_heading;
     return false;
   }
-  waypoint->lane = valid_way_points[closest_index].lane;
+  waypoint->lane = valid_way_points[closest_index].lane;     //保存横向距离最小的点，以及对应的lane 到 waypoint 中
   waypoint->s = valid_way_points[closest_index].s;
   waypoint->l = valid_way_points[closest_index].l;
   return true;

@@ -266,6 +266,8 @@ bool RouteSegments::GetWaypoint(const double s, LaneWaypoint *waypoint) const {
 bool RouteSegments::GetProjection(const common::math::Vec2d &point,
                                   common::SLPoint *sl_point,
                                   LaneWaypoint *waypoint) const {
+  // 该函的主要目的，将三维坐标点投影到 当前的 RouteSegments 上，sl 的长度是基于 RouteSegments 中多段 LaneSegments的起点
+  //waypoint 还是lane上点
   double min_l = std::numeric_limits<double>::infinity();
   double accumulated_s = 0.0;
   bool has_projection = false;
@@ -292,7 +294,9 @@ bool RouteSegments::GetProjection(const common::math::Vec2d &point,
       lane_s = std::min(iter->end_s, lane_s);   //保证lane_s 至少 等于 start_s   
       min_l = std::fabs(lane_l);   
       sl_point->set_l(lane_l);   // sl_point 的 l 是 横向距离
-      sl_point->set_s(lane_s - iter->start_s + accumulated_s);   //lane 车道级的 sl 点
+      sl_point->set_s(lane_s - iter->start_s + accumulated_s);   //******重点****** */
+      //lane_s 是车道lane上纵向距离，iter->start_s 当前lanesegment 在lane上对应点
+      //accumulated_s 是routeSegment 中的laneSegments 累加值
       waypoint->lane = iter->lane;   // lanesegment上航点
       waypoint->s = lane_s;     // 航点一定是某一个laneSegment上
     }
